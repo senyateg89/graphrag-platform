@@ -1,0 +1,95 @@
+# ============================================================
+# Local-first GraphRAG Platform (LEAN version)
+# Размер диска после сборки: ~4 ГБ (вместо 50 ГБ).
+# Время первой сборки: ~10-15 минут (вместо 16 часов).
+# ============================================================
+# Что убрано из полной версии ради скорости сборки:
+#   - OpenWebUI (образ только на ghcr.io, блокируется из BY)
+#     -> чат работает на встроенном static/index.html по :8000
+#   - ComfyUI (образ только на ghcr.io) -> см. comfyui/README.md
+#   - CUDA PyTorch -> CPU-only torch в Dockerfile (~190 МБ вместо 8 ГБ)
+#   - llama3.1:8b (5 ГБ) -> llama3.2:3b (~2 ГБ), качество для Q&A достаточное
+#   - postgres:15 -> postgres:15-alpine (~80 МБ вместо ~400 МБ)
+# ============================================================
+
+services:
+  # ---------- Models & Runtime ----------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # One-shot: тянет llama3.2:3b (~2 ГБ) и собирает кастомную asyncio-rag.
+  # Если хотите модель побольше (качество выше, медленнее на CPU) —
+  # отредактируйте ollama/Modelfile: FROM llama3.1:8b-instruct
+  # и поменяйте pull ниже на llama3.1:8b-instruct.
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - ./ollama/Modelfile:/Modelfile:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo ">> Pulling llama3.2:3b (~2GB, первый раз 5-10 минут)..."
+        ollama pull llama3.2:3b
+        echo ">> Creating custom model asyncio-rag from Modelfile..."
+        ollama create asyncio-rag -f /Modelfile
+        echo ">> Done. Available models:"
+        ollama list
+    restart: "no"
+
+  # ---------- Knowledge / RAG workload ----------
+  graphrag-api:
+    build: ./graphrag-api
+    container_name: graphrag-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-graphrag}:${POSTGRES_PASSWORD:-graphrag}@db:5432/${POSTGRES_DB:-graphrag}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-asyncio-rag:latest}
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./graphrag-api:/app
+
+  db:
+    image: postgres:15-alpine
+    container_name: graphrag-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-graphrag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-graphrag}
+      POSTGRES_DB: ${POSTGRES_DB:-graphrag}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-graphrag}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  ollama_models:
+  postgres_data:

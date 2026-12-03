@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GraphRAG Assistant · Local Ollama</title>
+    <style>
+        :root {
+            --bg-base: #0b1120;
+            --bg-surface: #111827;
+            --border-color: #1f2937;
+            --text-primary: #f3f4f6;
+            --text-secondary: #9ca3af;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --msg-user-bg: #1e3a8a;
+            --msg-bot-bg: #1f2937;
+            --source-bg: #064e3b;
+            --source-border: #10b981;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body {
+            background-color: var(--bg-base);
+            color: var(--text-primary);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, var(--bg-base) 70%);
+        }
+        .chat-container {
+            width: 100%; max-width: 900px; height: 90vh;
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            display: flex; flex-direction: column;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+            overflow: hidden;
+        }
+        .header {
+            padding: 16px 24px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex; align-items: center; gap: 12px;
+            background-color: rgba(17, 24, 39, 0.8);
+        }
+        .status-indicator { width: 8px; height: 8px; background-color: #10b981; border-radius: 50%; box-shadow: 0 0 8px #10b981; }
+        .header h1 { font-size: 1.1rem; font-weight: 600; letter-spacing: 0.5px; }
+        .header span { font-size: 0.85rem; color: var(--text-secondary); margin-left: auto; }
+        .chat-messages {
+            flex: 1; padding: 24px; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 20px;
+            scroll-behavior: smooth;
+        }
+        .chat-messages::-webkit-scrollbar { width: 6px; }
+        .chat-messages::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+        .message {
+            max-width: 80%; padding: 14px 20px; border-radius: 8px;
+            line-height: 1.6; font-size: 0.95rem;
+            animation: fadeIn 0.3s ease;
+            white-space: pre-wrap; word-wrap: break-word;
+        }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+        .msg-user { align-self: flex-end; background-color: var(--msg-user-bg); color: white; border-bottom-right-radius: 2px; }
+        .msg-bot { align-self: flex-start; background-color: var(--msg-bot-bg); border: 1px solid var(--border-color); border-bottom-left-radius: 2px; color: #d1d5db; }
+        .msg-bot strong { color: #60a5fa; display: block; margin-bottom: 6px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; }
+        .msg-bot .sources {
+            margin-top: 10px; padding-top: 8px;
+            border-top: 1px dashed var(--source-border);
+            font-size: 0.8rem; color: #6ee7b7;
+        }
+        .msg-bot .sources b { color: #34d399; }
+        .cursor::after { content: '▋'; color: var(--accent); animation: blink 1s infinite; }
+        @keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+        .input-container {
+            padding: 20px 24px; border-top: 1px solid var(--border-color);
+            background-color: var(--bg-surface);
+            display: flex; gap: 12px;
+        }
+        input[type="text"] {
+            flex: 1; background-color: #0f172a;
+            border: 1px solid var(--border-color);
+            padding: 14px 20px; border-radius: 6px;
+            color: var(--text-primary); font-size: 1rem;
+            outline: none; transition: border-color 0.2s;
+        }
+        input[type="text"]:focus { border-color: var(--accent); }
+        input[type="text"]::placeholder { color: #4b5563; }
+        button {
+            background-color: var(--accent); color: white; border: none;
+            padding: 0 24px; border-radius: 6px;
+            font-size: 1rem; font-weight: 600; cursor: pointer;
+            transition: background-color 0.2s;
+            display: flex; align-items: center; justify-content: center;
+        }
+        button:hover { background-color: var(--accent-hover); }
+        button:disabled { background-color: #374151; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+    <div class="chat-container">
+        <div class="header">
+            <div class="status-indicator"></div>
+            <h1>GraphRAG Assistant</h1>
+            <span>Local Ollama · Knowledge Graph + Vector Search</span>
+        </div>
+
+        <div class="chat-messages" id="chat-box">
+            <div class="message msg-bot">
+                <strong>System</strong>
+                Привет! Я ассистент на базе GraphRAG с локальной Ollama.
+                Граф знаний ищет связанные разделы документации Python asyncio,
+                а Llama 3.1 формулирует ответ по-русски с цитированием источников.
+                Спросите, например: «How to create a task?»
+            </div>
+        </div>
+
+        <div class="input-container">
+            <input type="text" id="question" placeholder="Задайте вопрос (например: How to create a task?)..." onkeypress="if(event.key === 'Enter') ask()">
+            <button id="send-btn" onclick="ask()">Отправить</button>
+        </div>
+    </div>
+
+    <script>
+        async function ask() {
+            const input = document.getElementById('question');
+            const btn = document.getElementById('send-btn');
+            const question = input.value.trim();
+            if (!question) return;
+
+            const chatBox = document.getElementById('chat-box');
+
+            // 1. Сообщение пользователя
+            chatBox.innerHTML += `<div class="message msg-user">${escapeHtml(question)}</div>`;
+            input.value = '';
+            input.disabled = true;
+            btn.disabled = true;
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            // 2. Карточка для стримящегося ответа
+            const msgId = 'msg-' + Date.now();
+            chatBox.innerHTML += `
+                <div class="message msg-bot cursor" id="${msgId}">
+                    <strong>GraphRAG</strong>
+                    <em>Ищу в графе знаний...</em>
+                </div>`;
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            try {
+                // 3. Открываем SSE-стрим на /ask/stream
+                const resp = await fetch('/ask/stream', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question: question })
+                });
+                if (!resp.ok) throw new Error('Сервер вернул ' + resp.status);
+
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                let answerText = '';
+                let sources = null;
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // SSE-события разделены двойным переводом строки
+                    let parts = buffer.split('\n\n');
+                    buffer = parts.pop();
+
+                    for (const part of parts) {
+                        const line = part.trim();
+                        if (!line.startsWith('data: ')) continue;
+                        const payload = line.slice(6);
+                        if (payload === '[DONE]') continue;
+
+                        try {
+                            const evt = JSON.parse(payload);
+                            if (evt.sources) {
+                                sources = evt.sources;
+                            } else if (evt.token) {
+                                answerText += evt.token;
+                            } else if (evt.error) {
+                                answerText += `\n[ошибка: ${evt.error}]`;
+                            }
+                        } catch (e) { /* skip malformed */ }
+
+                        renderMsg(msgId, answerText, sources);
+                        chatBox.scrollTop = chatBox.scrollHeight;
+                    }
+                }
+            } catch (e) {
+                document.getElementById(msgId).innerHTML = `
+                    <strong style="color: #ef4444;">Ошибка</strong>${escapeHtml(e.message)}`;
+                document.getElementById(msgId).classList.remove('cursor');
+            } finally {
+                document.getElementById(msgId).classList.remove('cursor');
+                input.disabled = false;
+                btn.disabled = false;
+                input.focus();
+            }
+        }
+
+        function renderMsg(id, text, sources) {
+            const el = document.getElementById(id);
+            let html = `<strong>GraphRAG</strong>${escapeHtml(text)}`;
+            if (sources && sources.length) {
+                html += `<div class="sources"><b>Источники:</b> ${sources.map(s => '[' + escapeHtml(s) + ']').join(', ')}</div>`;
+            }
+            el.innerHTML = html;
+        }
+
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+    </script>
+</body>
+</html>

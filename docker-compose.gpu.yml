@@ -1,0 +1,14 @@
+# GPU override (опционально): даёт GPU только ollama.
+# ComfyUI здесь нет — для image-gen с GPU см. comfyui/README.md.
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# Требует nvidia-container-toolkit на хосте.
+
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
