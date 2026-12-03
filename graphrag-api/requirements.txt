@@ -1,0 +1,21 @@
+# Web backend
+fastapi
+uvicorn[standard]
+sse-starlette
+pydantic
+
+# GraphRAG core
+# ВАЖНО: torch НЕ указываем здесь! Он ставится отдельно в Dockerfile
+# через --index-url https://download.pytorch.org/whl/cpu (CPU-only).
+# Если добавить torch сюда, pip вытянет CUDA-версию (~8 ГБ).
+sentence-transformers
+chromadb
+networkx
+
+# Parsing
+requests
+beautifulsoup4
+lxml
+
+# DB
+psycopg2-binary
