@@ -91,7 +91,7 @@ GraphRAG + LLM (упомянут ли правильный источник в �
 
 ## Если `ollama pull` висит
 
-`registry.ollama.ai` из BY иногда медленный. Fallback — скачать GGUF
+`registry.ollama.ai` иногда медленный. Fallback — скачать GGUF
 вручную с `hf-mirror.com` и импортировать локально. Подробная инструкция
 в `ollama/import_local_model.md`.
 
